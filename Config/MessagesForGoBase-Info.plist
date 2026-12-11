@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the generated Info.plist. GoBase's Connect finds this app
+     by GoBaseCardID and hands it the card's key with gobase-plugin://connect. GoBaseSourceCommit and GoBaseSourceURL
+     name the commit a release was built from; they're empty in other builds. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>ai.take66.gobase-plugin</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>gobase-plugin</string>
+			</array>
+		</dict>
+	</array>
+	<key>GoBaseCardID</key>
+	<string>messages</string>
+	<key>GoBaseCardName</key>
+	<string>Messages</string>
+	<key>GoBaseSourceCommit</key>
+	<string>$(GOBASE_SOURCE_COMMIT)</string>
+	<key>GoBaseSourceURL</key>
+	<string>$(GOBASE_SOURCE_URL)</string>
+</dict>
+</plist>

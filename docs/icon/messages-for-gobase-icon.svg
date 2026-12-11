@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924"><stop offset="0" stop-color="#4688FF"/><stop offset="1" stop-color="#1D56EA"/></linearGradient>
+<linearGradient id="pn" gradientUnits="userSpaceOnUse" x1="208" y1="212" x2="785" y2="790"><stop offset="0" stop-color="#203C98"/><stop offset="1" stop-color="#050C2C"/></linearGradient>
+<filter id="sh" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity="0.28"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" filter="url(#sh)"/>
+<polygon points="465,212 785,375 733,733 372,790 208,465" fill="url(#pn)" stroke="url(#pn)" stroke-width="18" stroke-linejoin="round"/>
+<rect x="368" y="414" width="300" height="208" rx="74" fill="#ffffff"/>
+<path d="M418 592 L382 672 L486 612 Z" fill="#ffffff"/>
+<circle cx="452" cy="518" r="23" fill="#2F6BF0"/>
+<circle cx="518" cy="518" r="23" fill="#2F6BF0"/>
+<circle cx="584" cy="518" r="23" fill="#2F6BF0"/>
+</svg>

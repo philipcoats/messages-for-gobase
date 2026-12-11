@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Not sandboxed: a sandboxed app can't read ~/Library/Messages/chat.db, even with the user's permission. -->
+	<!-- Hardened Runtime resource access: Contacts (names instead of numbers on the card). -->
+	<key>com.apple.security.personal-information.addressbook</key>
+	<true/>
+	<!-- The GoBase key in the modern keychain (no password prompts; each signing team gets its own). -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)ai.take66.gobase.messages</string>
+	</array>
+</dict>
+</plist>

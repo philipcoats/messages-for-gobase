@@ -57,6 +57,17 @@ final class GoBaseFolderTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: modules.path))
     }
 
+    /// GoBase's container is a link: nothing is made in the folder it leads to.
+    func testMakesNothingThroughALink() throws {
+        let elsewhere = root.appendingPathComponent("Elsewhere", isDirectory: true)
+        try fm.createDirectory(at: elsewhere.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        let container = modules.deletingLastPathComponent().deletingLastPathComponent()
+        try fm.removeItem(at: container)
+        try fm.createSymbolicLink(at: container, withDestinationURL: elsewhere)
+        XCTAssertFalse(GoBaseFolder.ensureModulesFolder(modules))
+        XCTAssertFalse(fm.fileExists(atPath: elsewhere.appendingPathComponent("Documents/Modules").path))
+    }
+
     func testAnswerFormIsChecked() {
         XCTAssertEqual(GoBaseAnswer.accepted(["accepted": true]), true)
         XCTAssertEqual(GoBaseAnswer.accepted(["accepted": false, "errors": [["message": "x"]]]), false)

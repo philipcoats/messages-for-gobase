@@ -159,6 +159,7 @@ struct HeaderStatus: View {
     private var detail: String {
         if let problem = model.problem { return problem }
         guard model.setupComplete else { return "Finish the setup steps to start writing your Messages card." }
+        guard model.readState == .good else { return "Reading Messages…" }
         let count = model.conversations.count
         return "\(count) unanswered conversation\(count == 1 ? "" : "s"). Checks every \(AppSettings.checkEveryMinutes) minutes and whenever Messages changes."
     }

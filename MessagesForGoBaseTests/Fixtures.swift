@@ -89,5 +89,5 @@ final class FixtureDatabase {
     }
 }
 
-/// Made-up contacts: phone keys (last 10 digits) and lowercased emails → names.
+/// Made-up contacts: phone keys (a number saved without its country code) and lowercased emails → names.
 let fixtureNames = ["5550100100": "Test Person A", "test.b@example.com": "Test Person B"]

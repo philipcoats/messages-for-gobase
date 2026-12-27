@@ -5,7 +5,7 @@ import SQLite3
 struct Conversation: Equatable, Identifiable, Sendable {
     var id: Int64          // chat.ROWID: stable on this Mac
     var name: String       // contact name, group name, or the handle
-    var handle: String     // phone number or email of the latest sender
+    var handle: String     // phone number or email of the person shown
     var isGroup: Bool
     var unknown: Bool      // one-to-one with someone not in Contacts (like Messages' Unknown Senders)
     var unread: Int
@@ -32,19 +32,23 @@ enum ChatDB {
     }
     static var path: String { realHome + "/Library/Messages/chat.db" }
 
-    /// True when Full Disk Access lets this app read the database.
-    static func canRead() -> Bool {
+    /// True when macOS lets this app read the database. A database that is busy, damaged or in an unknown form is still
+    /// one the app may read: that is a failed read, not a missing permission.
+    static func canRead(database: String = path) -> Bool {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return false
-        }
+        let opened = sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil)
         defer { sqlite3_close(db) }
+        guard opened == SQLITE_OK else { return permitted(opened) }
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT 1 FROM message LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { return false }
+        let prepared = sqlite3_prepare_v2(db, "SELECT 1 FROM message LIMIT 1", -1, &stmt, nil)
+        guard prepared == SQLITE_OK else { return permitted(prepared) }
         defer { sqlite3_finalize(stmt) }
-        let rc = sqlite3_step(stmt)
-        return rc == SQLITE_ROW || rc == SQLITE_DONE
+        return permitted(sqlite3_step(stmt))
+    }
+
+    private static func permitted(_ rc: Int32) -> Bool {
+        [SQLITE_OK, SQLITE_ROW, SQLITE_DONE, SQLITE_BUSY, SQLITE_LOCKED, SQLITE_ERROR, SQLITE_SCHEMA, SQLITE_CORRUPT,
+         SQLITE_NOTADB].contains(rc)
     }
 
     /// Unread incoming messages and reactions with no later reply from you, grouped by conversation, newest first.
@@ -57,12 +61,16 @@ enum ChatDB {
             throw ChatDBError.noAccess
         }
         defer { sqlite3_close(db) }
+        // Messages may be writing at this moment: wait for it a little rather than fail.
+        sqlite3_busy_timeout(db, 2_000)
         // One set of eligible rows decides everything the card shows: unread, from others, in the look-back, with no
         // reply from you after it. Unread reactions (tapbacks: associated_message_type 2000–2999) count like messages,
         // so the count matches the Messages Dock badge; a removed reaction (3000–3999) and other associated items don't.
-        // The text shown is the newest eligible row, a real message before a reaction; ROWID breaks a tie in time.
+        // The person and the text shown come from one row: the newest eligible one, a real message before a reaction;
+        // ROWID breaks a tie in time. The time is the newest eligible row's, message or reaction.
         let pick = """
-            FROM eligible e2 WHERE e2.chat = c.ROWID ORDER BY e2.normal DESC, e2.date DESC, e2.id DESC LIMIT 1
+            FROM eligible e2 LEFT JOIN handle h ON h.ROWID = e2.handle_id
+            WHERE e2.chat = c.ROWID ORDER BY e2.normal DESC, e2.date DESC, e2.id DESC LIMIT 1
             """
         let latestText = withText ? """
             , (SELECT e2.text \(pick))
@@ -81,10 +89,9 @@ enum ChatDB {
               SELECT 1 FROM message m2 JOIN chat_message_join j2 ON j2.message_id = m2.ROWID
               WHERE j2.chat_id = cmj.chat_id AND m2.is_from_me = 1 AND m2.date > m.date)
         )
-        SELECT c.ROWID, COALESCE(c.display_name, ''), c.style, COALESCE(h.id, c.chat_identifier, ''), MAX(e.date), COUNT(e.id)\(latestText)
+        SELECT c.ROWID, COALESCE(c.display_name, ''), c.style, COALESCE((SELECT h.id \(pick)), c.chat_identifier, ''), MAX(e.date), COUNT(e.id)\(latestText)
         FROM eligible e
         JOIN chat c ON c.ROWID = e.chat
-        LEFT JOIN handle h ON h.ROWID = e.handle_id
         GROUP BY c.ROWID
         ORDER BY MAX(e.date) DESC
         """
@@ -115,7 +122,7 @@ enum ChatDB {
             let when = Date(timeIntervalSinceReferenceDate: TimeInterval(raw) / 1_000_000_000)
             let isGroup = style == 43
             var name = ContactNames.displayName(handle, names)
-            let unknown = chatName.isEmpty && !isGroup && !handle.isEmpty && name == handle
+            let unknown = !isGroup && !handle.isEmpty && name == handle
             if !chatName.isEmpty {
                 name = chatName
             } else if isGroup {

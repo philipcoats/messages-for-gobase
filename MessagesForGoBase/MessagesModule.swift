@@ -7,7 +7,7 @@ enum MessagesModule {
     static let statusFileName = moduleID + ".status.json"
 
     private static let description = "Unread Messages conversations you haven’t replied to yet, from the last days on your Mac. Read-only: it never sends or changes anything."
-    private static let privacy = "Shares sender names, times and counts from Messages on this Mac; message text only if you turn it on. Encrypted for GoBase."
+    private static let privacy = "Shares sender names, times and counts from Messages on this Mac; message text only if you turn it on. The encrypted card also holds each sender’s phone number or email, to open the conversation, and this Mac’s name."
 
     /// Before the key is saved: an empty card, so it can be added to a GoBase dashboard.
     static func empty() -> [String: Any] {
@@ -27,6 +27,16 @@ enum MessagesModule {
         return module
     }
 
+    /// Messages or Contacts couldn't be read: an error with nothing from Messages, never "no unanswered conversations".
+    static func failed(_ message: String, checkEveryMinutes: Int, now: Date) -> [String: Any] {
+        var module = header()
+        module["health"] = ["state": "error", "message": message]
+        setTiming(&module, checkEveryMinutes: checkEveryMinutes, now: now)
+        module["emptyText"] = message
+        module["items"] = [[String: Any]]()
+        return module
+    }
+
     /// The full card (only ever written sealed). `withText` is the user's setting at the moment of writing: with it
     /// off, no message text goes in the card, whatever an earlier read returned.
     static func full(_ conversations: [Conversation], withText: Bool, checkEveryMinutes: Int, now: Date) -> [String: Any] {
@@ -36,8 +46,7 @@ enum MessagesModule {
         module["badge"] = count
         module["health"] = ["state": "ok",
                             "message": count == 0 ? "No unanswered conversations" : "\(count) unanswered conversation\(count == 1 ? "" : "s")"]
-        module["staleAfter"] = max(checkEveryMinutes, 1) * 60 * 4
-        module["expectedUpdate"] = iso(now.addingTimeInterval(Double(max(checkEveryMinutes, 1) * 60)))
+        setTiming(&module, checkEveryMinutes: checkEveryMinutes, now: now)
         module["emptyText"] = "No unanswered messages"
         module["items"] = conversations.prefix(200).map(item)
         module["actionItems"] = actionItems(conversations)
@@ -60,6 +69,11 @@ enum MessagesModule {
         return lines
     }
 
+    private static func setTiming(_ module: inout [String: Any], checkEveryMinutes: Int, now: Date) {
+        module["staleAfter"] = max(checkEveryMinutes, 1) * 60 * 4
+        module["expectedUpdate"] = iso(now.addingTimeInterval(Double(max(checkEveryMinutes, 1) * 60)))
+    }
+
     private static func header() -> [String: Any] {
         ["schema": 2, "id": moduleID, "name": "Messages", "icon": "message.fill",
          "description": description, "privacy": privacy, "homeLink": "imessage://"]
@@ -75,7 +89,7 @@ enum MessagesModule {
             "icon": c.isGroup ? "person.2.fill" : (c.unknown ? "questionmark.bubble" : "message"),
             "urgency": c.unknown ? "low" : "normal",
         ]
-        // GoBase 1203: bold name, "unread" on its line, the unread count at the end, the text (if on) underneath.
+        // Bold name, "unread" on its line, the unread count at the end, the text (if on) underneath.
         item["summary"] = c.unknown ? "unread, unknown sender" : "unread"
         item["value"] = c.unread
         if let text = c.text { item["lines"] = [clip(text, 240)] }
@@ -139,9 +153,14 @@ enum GoBaseFolder {
 
     static func isModulesFolder(_ path: String, modules: URL) -> Bool {
         guard standard(path) == modules.standardizedFileURL.path else { return false }
+        return parentsAreReal(modules) && isRealFolder(modules)
+    }
+
+    /// `Mobile Documents`, GoBase's container and its Documents.
+    private static func parentsAreReal(_ modules: URL) -> Bool {
         let documents = modules.deletingLastPathComponent()
         let container = documents.deletingLastPathComponent()
-        return [container.deletingLastPathComponent(), container, documents, modules].allSatisfy(isRealFolder)
+        return [container.deletingLastPathComponent(), container, documents].allSatisfy(isRealFolder)
     }
 
     static func isCardFolder(_ path: String, modules: URL) -> Bool {
@@ -164,9 +183,10 @@ enum GoBaseFolder {
         return isRealFolder(url)
     }
 
-    /// The Modules folder, made if GoBase's Documents folder is there but Modules isn't yet.
+    /// The Modules folder, made if GoBase's Documents folder is there but Modules isn't yet. Every folder above it is
+    /// checked first, so nothing is made through a link.
     static func ensureModulesFolder(_ modules: URL) -> Bool {
-        guard isRealFolder(modules.deletingLastPathComponent()), makeFolder(modules) else { return false }
+        guard parentsAreReal(modules), makeFolder(modules) else { return false }
         return isModulesFolder(modules.path, modules: modules)
     }
 
@@ -193,8 +213,18 @@ enum GoBaseAnswer {
 /// Which card may be written, from the state at the moment of writing. Kept apart from the app so the tests can check
 /// every case without the Keychain, Messages or Contacts.
 enum CardPolicy {
+    /// How the last read of Messages and Contacts ended.
+    enum ReadState: Equatable {
+        case notYet
+        case good
+        case failed(String)
+    }
+
     struct State {
         var hasKey: Bool
+        /// The Keychain couldn't say whether there is a key.
+        var keyUnavailable: Bool = false
+        var read: ReadState = .good
         var canReadMessages: Bool
         var contactsAllowed: Bool
         var showText: Bool
@@ -206,16 +236,24 @@ enum CardPolicy {
     /// The card to write, or nil when nothing may be written. After Disconnect nothing is written until a new key,
     /// even if the Keychain still holds the old one (its delete failed). Without a key: an empty card only. Without
     /// permission to read Messages or Contacts: a card asking for it, with nothing from Messages and no numbers in
-    /// place of names. Message text and unknown senders follow the settings now, not when Messages was read (groups
+    /// place of names. When the last read failed: an error card with no conversations; before the first read nothing is
+    /// written, and the card already there stays. Nor is anything written while the Keychain can't say whether there is
+    /// a key: an empty card would replace a good one. Message text and unknown senders follow the settings now, not when Messages was read (groups
     /// always show).
     static func card(_ s: State, conversations: [Conversation], checkEveryMinutes: Int, now: Date) -> [String: Any]? {
         if s.disconnecting { return s.hasKey ? MessagesModule.disconnected() : nil }
-        if s.disconnected { return nil }
+        if s.disconnected || s.keyUnavailable { return nil }
         guard s.hasKey else { return MessagesModule.empty() }
         var module: [String: Any]
         if s.canReadMessages && s.contactsAllowed {
-            let shown = s.showUnknown ? conversations : conversations.filter { !$0.unknown }
-            module = MessagesModule.full(shown, withText: s.showText, checkEveryMinutes: checkEveryMinutes, now: now)
+            switch s.read {
+            case .notYet: return nil
+            case .failed(let message):
+                module = MessagesModule.failed(message, checkEveryMinutes: checkEveryMinutes, now: now)
+            case .good:
+                let shown = s.showUnknown ? conversations : conversations.filter { !$0.unknown }
+                module = MessagesModule.full(shown, withText: s.showText, checkEveryMinutes: checkEveryMinutes, now: now)
+            }
         } else {
             module = MessagesModule.empty()
             module["health"] = ["state": "setup-needed", "message": s.canReadMessages

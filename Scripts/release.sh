@@ -5,7 +5,8 @@
 # with its SHA-256. Nothing is installed or launched, and nothing goes anywhere except Apple's notary service.
 #
 # It builds only a commit that is already public: this checkout must be clean, its origin must be the plug-in's public
-# GitHub repository, and HEAD must be that repository's main. The app records that commit (About and Developer page).
+# GitHub repository, and HEAD must be that repository's main. It builds a fresh copy of that commit, so nothing else in
+# this folder (ignored files included) can get into the app. The app records that commit (About and Developer page).
 #
 # The build number is BuildNumber, as committed. Signing is automatic (Xcode's account), and notarization uses a
 # notarytool keychain profile, made once in Terminal:
@@ -22,23 +23,26 @@ if [[ -n "$(git status --porcelain)" ]]; then
   echo 'Commit your changes first, so the release matches a commit.' >&2; exit 2
 fi
 profile="${2:-${NOTARY_PROFILE:?Pass a notarytool keychain profile or set NOTARY_PROFILE}}"
-case "$scheme" in   # the public repository each plug-in is released from (SOURCE_REPO overrides)
-  "Messages for GoBase") repo="messages-for-gobase" ;;
+case "$scheme" in   # the public repository each plug-in is released from (SOURCE_REPO="owner/name" overrides)
+  "Messages for GoBase") repo="philipcoats/messages-for-gobase" ;;
   *) repo="" ;;
 esac
 repo="${SOURCE_REPO:-$repo}"
 [[ -n "$repo" ]] || { echo "Set SOURCE_REPO for $scheme." >&2; exit 1; }
 origin="$(git remote get-url origin 2>/dev/null || true)"
 origin="${origin%.git}"
-[[ "$origin" =~ ^https://github\.com/[A-Za-z0-9-]+/"$repo"$ ]] || {
+[[ "$origin" == "https://github.com/$repo" ]] || {
   echo "Releases are built from the public repository ($repo); this checkout's origin is ${origin:-not set}." >&2; exit 2; }
 commit="$(git rev-parse HEAD)"
 [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$commit" ]] || {
   echo "Push first: HEAD ($commit) isn't the public repository's main." >&2; exit 2; }
+work="$(mktemp -d /private/tmp/GoBasePlugins-release.XXXXXX)"   # outside iCloud Drive
+mkdir "$work/source"
+git archive "$commit" | tar -x -C "$work/source"
+cd "$work/source"
 number="$(cat BuildNumber)"
 [[ "$number" =~ ^[0-9]+$ ]] || { echo "BuildNumber isn't a number." >&2; exit 2; }
 signing=(-allowProvisioningUpdates GOBASE_SOURCE_COMMIT="$commit" GOBASE_SOURCE_URL="$origin/commit/$commit")
-work="$(mktemp -d /private/tmp/GoBasePlugins-release.XXXXXX)"   # outside iCloud Drive
 echo "$scheme, build $number. Staging: $work"
 
 xcodebuild test -project GoBasePlugins.xcodeproj -scheme "$scheme Tests" -destination "platform=macOS" \
@@ -105,6 +109,7 @@ xcrun stapler staple "$dmg" > /dev/null
 xcrun stapler validate "$dmg" > /dev/null
 spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 
+cd "$root"
 mkdir -p dist
 cp "$dmg" "dist/$name.dmg"
 (cd dist && shasum -a 256 "$name.dmg" > "$name-SHA256.txt")

@@ -1,7 +1,6 @@
 import SwiftUI
 
 /// Setup: three numbered steps, one row each (number, title, ⓘ, status, buttons), the card's status, then options.
-/// Mockup: docs/mockups/messages-setup.dc.html.
 struct SetupPage: View {
     @EnvironmentObject private var model: MessagesModel
     @AppStorage(AppSettings.showTextKey) private var showText = false
@@ -143,7 +142,11 @@ struct SetupPage: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
                         .onSubmit(save)
-                    Button("Cancel") { editingKey = false }
+                    Button("Cancel") {
+                        editingKey = false
+                        pastedKey = ""
+                        keyError = nil
+                    }
                     Button("Save", action: save)
                         .buttonStyle(.borderedProminent)
                         .disabled(pastedKey.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -208,7 +211,7 @@ struct SetupPage: View {
                 Button("Open GoBase") { model.openGoBase() }
             }
             if live, let write = model.lastWrite {
-                Text("\(count) unread · updated \(RelativeTime.short(write))")
+                Text((model.readState == .good ? "\(count) unread · updated " : "Updated ") + RelativeTime.short(write))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Button("Update Now") { model.refresh(force: true) }

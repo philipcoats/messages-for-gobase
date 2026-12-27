@@ -16,18 +16,27 @@ CARD_ID = "builds"
 FOLDER = Path.home() / "Library/Mobile Documents/iCloud~ai~take66~gobase/Documents/Modules/v001"
 
 def latest_runs(repo):
-    """The newest run of each workflow in a repo."""
+    """The newest finished run of each workflow in a repo, and how many workflows are running now."""
     out = subprocess.run(["gh", "run", "list", "--repo", repo, "--limit", "50", "--json",
-                          "workflowName,conclusion,url,createdAt,displayTitle"],
+                          "workflowName,status,conclusion,url,createdAt,displayTitle"],
                          capture_output=True, text=True, check=True).stdout
-    newest = {}
+    newest, running = {}, set()
     for run in json.loads(out):  # gh lists newest first
-        newest.setdefault(run["workflowName"], run)
-    return newest.values()
+        if run["status"] == "completed":
+            newest.setdefault(run["workflowName"], run)
+        elif run["workflowName"] not in newest:
+            running.add(run["workflowName"])
+    return newest.values(), len(running)
 
-items = []
+if len(sys.argv) < 2:
+    sys.exit("Name at least one repo: python3 builds-card.py owner/repo")
+
+items, finished, running = [], 0, 0
 for repo in sys.argv[1:]:
-    for run in latest_runs(repo):
+    runs, now_running = latest_runs(repo)
+    finished += len(runs)
+    running += now_running
+    for run in runs:
         if run["conclusion"] not in ("failure", "timed_out", "startup_failure"):
             continue
         items.append({"id": f"{repo}/{run['workflowName']}", "title": repo.split("/")[-1],
@@ -35,12 +44,16 @@ for repo in sys.argv[1:]:
                       "urgency": "high", "occurredAt": run["createdAt"], "link": run["url"],
                       "cells": [run["workflowName"], {"text": "Failed", "tone": "problem"}]})
 
+message = f"{len(items)} failing" if items else "No failing builds" if finished else "No finished builds yet"
+if running:
+    message += f", {running} running"
+
 card = {"schema": 2, "id": CARD_ID, "name": "Builds", "icon": "hammer",
-        "description": "GitHub Actions workflows whose latest run failed.",
+        "description": "GitHub Actions workflows whose latest finished run failed.",
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "columns": ["Repo", "Workflow", "Result"], "emptyText": "All builds passing",
+        "columns": ["Repo", "Workflow", "Result"], "emptyText": message,
         "health": {"state": "attention" if items else "ok",
-                   "message": f"{len(items)} failing" if items else "All builds passing"},
+                   "message": message},
         "badge": len(items), "writtenBy": {"app": "Builds card script"}, "items": items}
 
 path = FOLDER / f"{CARD_ID}.json"

@@ -6,9 +6,9 @@ final class CardPolicyTests: XCTestCase {
     private let named = Conversation(id: 1, name: "Test Person A", handle: "+15550100100", isGroup: false, unknown: false,
                                      unread: 1, latest: FixtureDatabase.now, text: "Fixture text")
 
-    private func state(key: Bool = true, read: Bool = true, contacts: Bool = true, text: Bool = true, unknown: Bool = true,
+    private func state(key: Bool = true, keyUnavailable: Bool = false, lastRead: CardPolicy.ReadState = .good, read: Bool = true, contacts: Bool = true, text: Bool = true, unknown: Bool = true,
                        disconnected: Bool = false, disconnecting: Bool = false) -> CardPolicy.State {
-        CardPolicy.State(hasKey: key, canReadMessages: read, contactsAllowed: contacts, showText: text, showUnknown: unknown,
+        CardPolicy.State(hasKey: key, keyUnavailable: keyUnavailable, read: lastRead, canReadMessages: read, contactsAllowed: contacts, showText: text, showUnknown: unknown,
                          disconnected: disconnected, disconnecting: disconnecting)
     }
 
@@ -57,6 +57,39 @@ final class CardPolicyTests: XCTestCase {
     /// A result read with text on, written after text was turned off: no text.
     func testTextTurnedOffAfterTheRead() throws {
         XCTAssertFalse(try json(CardPolicy.card(state(text: false), conversations: [named], checkEveryMinutes: 5, now: now)).contains("Fixture text"))
+    }
+
+    /// A failed read is an error with nothing from Messages: never "ok", never a count, never an older list.
+    func testFailedReadIsNeverAHealthyCard() throws {
+        for list in [[], [named]] {
+            let card = try XCTUnwrap(CardPolicy.card(state(lastRead: .failed("Fixture failure")), conversations: list,
+                                                     checkEveryMinutes: 5, now: now))
+            XCTAssertEqual((card["health"] as? [String: String])?["state"], "error")
+            XCTAssertEqual((card["health"] as? [String: String])?["message"], "Fixture failure")
+            XCTAssertNil(card["badge"])
+            XCTAssertNil(card["actionItems"])
+            XCTAssertEqual((card["items"] as? [Any])?.count, 0)
+            let text = try json(card)
+            for wrong in ["No unanswered", "Test Person A", "Fixture text"] { XCTAssertFalse(text.contains(wrong), wrong) }
+        }
+        let recovered = try XCTUnwrap(CardPolicy.card(state(), conversations: [named], checkEveryMinutes: 5, now: now))
+        XCTAssertEqual((recovered["health"] as? [String: String])?["state"], "ok", "the next good read")
+    }
+
+    /// Before the first read the card already in GoBase stays; a missing permission or key is still said.
+    func testNothingFromMessagesIsWrittenBeforeTheFirstRead() throws {
+        XCTAssertNil(CardPolicy.card(state(lastRead: .notYet), conversations: [], checkEveryMinutes: 5, now: now))
+        for s in [state(lastRead: .notYet, read: false), state(lastRead: .notYet, contacts: false), state(key: false, lastRead: .notYet)] {
+            let card = try XCTUnwrap(CardPolicy.card(s, conversations: [], checkEveryMinutes: 5, now: now))
+            XCTAssertEqual((card["health"] as? [String: String])?["state"], "setup-needed")
+        }
+    }
+
+    /// The Keychain couldn't answer: no empty card over a good one.
+    func testNothingIsWrittenWhileTheKeychainIsUnavailable() {
+        XCTAssertNil(CardPolicy.card(state(key: false, keyUnavailable: true), conversations: [named], checkEveryMinutes: 5, now: now))
+        XCTAssertNil(CardPolicy.card(state(key: false, keyUnavailable: true, disconnecting: true), conversations: [],
+                                     checkEveryMinutes: 5, now: now))
     }
 
     func testWithoutKeyOnlyTheEmptyCard() throws {

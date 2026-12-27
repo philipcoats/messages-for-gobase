@@ -99,6 +99,8 @@ final class MessagesModel: ObservableObject {
     /// What the card and the preview show: `allConversations` with unknown senders left out unless they're shown.
     @Published private(set) var conversations: [Conversation] = []
     private var allConversations: [Conversation] = []
+    /// How the last read ended: only a good one puts conversations, or "none", on the card.
+    @Published private(set) var readState = CardPolicy.ReadState.notYet
     @Published private(set) var lastRead: Date?
     @Published private(set) var lastWrite: Date?
     @Published private(set) var problem: String?
@@ -136,7 +138,12 @@ final class MessagesModel: ObservableObject {
             keyCleanupFailed = !GoBaseKey.delete()
             hasKey = false
         } else {
-            hasKey = GoBaseKey.read() != nil
+            switch GoBaseKey.lookup() {
+            case .key: hasKey = true
+            case .none: hasKey = false
+            // No answer yet: go by whether a key was saved before.
+            case .unavailable: hasKey = UserDefaults.standard.object(forKey: "keySavedAt") != nil
+            }
         }
         keychainStatusAtLaunch = GoBaseKey.lastStatus
         loginItemEnabled = SMAppService.mainApp.status == .enabled
@@ -189,6 +196,7 @@ final class MessagesModel: ObservableObject {
     var menuSummary: String {
         if !setupComplete { return "Setup isn’t finished" }
         if let problem { return MessagesModule.clip(problem, 60) }
+        if readState != .good { return "Reading Messages…" }
         let count = conversations.count
         return count == 0 ? "No unanswered conversations" : "\(count) unanswered conversation\(count == 1 ? "" : "s")"
     }
@@ -221,7 +229,8 @@ final class MessagesModel: ObservableObject {
 
     private func tick() {
         let every = Double(AppSettings.checkEveryMinutes * 60)
-        if Date().timeIntervalSince(lastRead ?? .distantPast) >= every - 5 { refresh(force: false, reason: "scheduled") }
+        // After a failed read, again every minute.
+        if readState != .good || Date().timeIntervalSince(lastRead ?? .distantPast) >= every - 5 { refresh(force: false, reason: "scheduled") }
     }
 
     private func refreshRequested() {
@@ -264,7 +273,7 @@ final class MessagesModel: ObservableObject {
         fdaAllowed = ChatDB.canRead()
         updateContactsPermission()
         guard fdaAllowed else {
-            setConversations([])
+            setConversations([], read: .notYet)
             writeModule(force: force)
             return
         }
@@ -297,8 +306,9 @@ final class MessagesModel: ObservableObject {
                 names = fresh
                 namesLoaded = Date()
             }
-            // Contacts couldn't be read and no names are known: everyone would look unknown. Keep what's showing.
+            // Contacts couldn't be read and no names are known: everyone would look unknown.
             if result.2, names.isEmpty {
+                setConversations([], read: .failed("Couldn’t read your contacts on your Mac. Trying again."))
                 setProblem("Couldn’t read your contacts. Messages for GoBase tries again at the next update.")
                 writeModule(force: force)
                 return
@@ -306,15 +316,16 @@ final class MessagesModel: ObservableObject {
             if result.2 { addLog("Couldn’t read your contacts; used the names read before", problem: true) }
             switch result.0 {
             case .success(let all):
-                setConversations(all)
+                setConversations(all, read: .good)
                 // Counts only, never names. The same line again just moves to the top with the new time.
                 let why = reason.map { " (\($0))" } ?? ""
                 let count = conversations.count
                 addLog("Read Messages\(why): \(count) unanswered conversation\(count == 1 ? "" : "s")", merge: true)
                 lastRead = Date()
-                if problem?.hasPrefix("Couldn’t read") == true { problem = nil }
+                if problem?.hasPrefix("Couldn’t read") == true || problem?.hasPrefix("Can’t read Messages") == true { problem = nil }
             case .failure(let error):
                 if let dbError = error as? ChatDBError, case .noAccess = dbError { fdaAllowed = false }
+                setConversations([], read: .failed("Couldn’t read Messages on your Mac. Trying again."))
                 setProblem(error.localizedDescription)
             }
             writeModule(force: force)
@@ -323,18 +334,21 @@ final class MessagesModel: ObservableObject {
 
     /// Everything read, and what's shown: unknown senders (one-to-one, not in Contacts) are left out unless the user
     /// shows them, whether or not any names loaded (an empty address book means everyone is unknown). Groups always show.
-    private func setConversations(_ all: [Conversation]) {
+    private func setConversations(_ all: [Conversation], read: CardPolicy.ReadState) {
+        readState = read
         allConversations = all
         conversations = AppSettings.showUnknown ? all : all.filter { !$0.unknown }
     }
 
-    /// Contacts permission as it is now; turned off, every name read before is forgotten and any read in flight is
-    /// thrown away.
+    /// Contacts permission as it is now. When it changes, everything read before is forgotten (it had the wrong names)
+    /// and any read in flight is thrown away.
     private func updateContactsPermission() {
         let contacts = ContactNames.isAllowed
-        if contacts != contactsAllowed { gate.invalidate() }
+        if contacts != contactsAllowed {
+            gate.invalidate()
+            forgetNames()
+        }
         contactsAllowed = contacts
-        if !contacts { forgetNames() }
     }
 
     /// Messages writes to chat.db-wal: rereads a few seconds after it changes.
@@ -385,9 +399,18 @@ final class MessagesModel: ObservableObject {
             fdaAllowed = ChatDB.canRead()
             updateContactsPermission()
         }
-        let key = GoBaseKey.read()
-        hasKey = key != nil && !disconnected
-        let state = CardPolicy.State(hasKey: key != nil, canReadMessages: fdaAllowed, contactsAllowed: contactsAllowed,
+        let lookup = GoBaseKey.lookup()
+        let key = lookup.key
+        if lookup == .unavailable {
+            if !disconnecting {
+                setProblem("The Keychain couldn’t give this app its key (\(GoBaseKey.lastStatus)). The card stays as it is; the app tries again at the next update.")
+            }
+        } else {
+            hasKey = key != nil && !disconnected
+            if problem?.hasPrefix("The Keychain couldn’t") == true { problem = nil }
+        }
+        let state = CardPolicy.State(hasKey: key != nil, keyUnavailable: lookup == .unavailable, read: readState,
+                                     canReadMessages: fdaAllowed, contactsAllowed: contactsAllowed,
                                      showText: AppSettings.showText, showUnknown: AppSettings.showUnknown,
                                      disconnected: disconnected, disconnecting: disconnecting)
         guard var module = CardPolicy.card(state, conversations: conversations,
@@ -455,6 +478,8 @@ final class MessagesModel: ObservableObject {
             addLog("Updated the card in GoBase: needs permission to read Messages", merge: true)
         } else if !contactsAllowed {
             addLog("Updated the card in GoBase: needs Contacts", merge: true)
+        } else if case .failed = readState {
+            addLog("Updated the card in GoBase: couldn’t read Messages or Contacts", merge: true)
         } else {
             let count = conversations.count
             addLog("Updated the card in GoBase: \(count) conversation\(count == 1 ? "" : "s"), encrypted", merge: true)
@@ -518,7 +543,10 @@ final class MessagesModel: ObservableObject {
             clearAnswerProblem()
             return
         }
-        let key = GoBaseKey.read()
+        let lookup = GoBaseKey.lookup()
+        // Without the key there's no telling what the answer says: look again after the next write.
+        if lookup == .unavailable { return }
+        let key = lookup.key
         let written = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
         // An answer sealed with the current key was written by GoBase for this very key, however old: GoBase doesn't
         // rewrite an unchanged answer, and sends the same key again after Disconnect. Only an answer
@@ -645,7 +673,7 @@ final class MessagesModel: ObservableObject {
         }
         Task {
             let granted = await ContactNames.request()
-            contactsAllowed = granted
+            updateContactsPermission()
             addLog(granted ? "Contacts allowed" : "Contacts not allowed", problem: !granted)
             namesLoaded = nil
             gate.invalidate()
@@ -665,6 +693,7 @@ final class MessagesModel: ObservableObject {
         UserDefaults.standard.set(modules.path, forKey: AppSettings.folderPathKey)
         lastWritten = nil
         gobaseVerdict = nil
+        clearFolderProblem()
         addLog("Found GoBase’s folder in iCloud Drive")
         return true
     }
@@ -695,13 +724,13 @@ final class MessagesModel: ObservableObject {
             setProblem("That isn’t GoBase’s folder in iCloud Drive. Click Choose GoBase Folder… and choose iCloud Drive › GoBase.")
             return
         }
-        if problem?.hasPrefix("That isn’t GoBase’s folder") == true || problem?.hasPrefix("The linked folder") == true { problem = nil }
+        clearFolderProblem()
         folderPath = url.path
         UserDefaults.standard.set(url.path, forKey: AppSettings.folderPathKey)
         lastWritten = nil
         gobaseVerdict = nil
         addLog("Linked to GoBase (\(url.lastPathComponent))")
-        writeModule(force: true)
+        refresh(force: true)
     }
 
     /// Add Key… → Save. Returns why the key was refused, or nil when saved.
@@ -816,10 +845,10 @@ final class MessagesModel: ObservableObject {
         debounce?.cancel()
         pendingExternal?.cancel()
         // Writes run on the main actor, so none is in flight here; a read in flight finds the flag and writes nothing.
-        var toldGoBase = false
-        if folderPath != nil, GoBaseKey.read() != nil, writeModule(force: true, disconnecting: true) {
-            toldGoBase = true
-        } else if folderPath != nil, GoBaseKey.read() != nil {
+        // Asked before the write: a write that finds the folder gone forgets it.
+        let connected = folderPath != nil && hasKey
+        let toldGoBase = connected && writeModule(force: true, disconnecting: true)
+        if connected, !toldGoBase {
             // iCloud Drive may be off: the user can still stop this Mac writing; GoBase keeps the last card until it's stale.
             let alert = NSAlert()
             alert.messageText = "Couldn’t Tell GoBase"
@@ -830,10 +859,10 @@ final class MessagesModel: ObservableObject {
                 addLog("Couldn’t write the Disconnected card; still connected", problem: true)
                 return
             }
-            toldGoBase = false
         }
         // Nothing is written from here on, even if the Keychain keeps the key.
         setDisconnected(true)
+        clearFolderProblem()
         hasKey = false
         setKeyFromGoBase(false)
         setKeyRemovedByGoBase(false)
@@ -930,16 +959,17 @@ final class MessagesModel: ObservableObject {
         gate.invalidate()
         // Message text turned off or unknown senders hidden: gone from the preview at once, and from the card at the
         // next write (CardPolicy applies both settings to every card it builds).
-        setConversations(AppSettings.showText ? allConversations : allConversations.map { var c = $0; c.text = nil; return c })
+        setConversations(AppSettings.showText ? allConversations : allConversations.map { var c = $0; c.text = nil; return c },
+                         read: readState)
         refresh(force: true)
     }
 
-    /// Contacts turned off: no name read before (a person's or "Group with …") may reach the card or the preview.
+    /// Contacts turned on or off: no name read before (a person's or "Group with …"), and no number shown for want of
+    /// one, may reach the card or the preview.
     private func forgetNames() {
         names = [:]
         namesLoaded = nil
-        allConversations = []
-        conversations = []
+        setConversations([], read: .notYet)
     }
 
     // MARK: Window and other apps
@@ -1045,6 +1075,11 @@ final class MessagesModel: ObservableObject {
     static let versionFolder = "v001"
     static func cardFolder(in linked: String) -> URL {
         URL(fileURLWithPath: linked, isDirectory: true).appendingPathComponent(versionFolder, isDirectory: true)
+    }
+
+    private func clearFolderProblem() {
+        guard let problem else { return }
+        if ["That isn’t GoBase’s folder", "The saved folder isn’t"].contains(where: problem.hasPrefix) { self.problem = nil }
     }
 
     private func forgetFolder(reason: String) {

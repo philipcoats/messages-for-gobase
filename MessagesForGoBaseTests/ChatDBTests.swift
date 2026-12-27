@@ -131,6 +131,56 @@ final class ChatDBTests: XCTestCase {
         XCTAssertEqual(list.first?.text, "Fixture counted text")
     }
 
+    /// Two people in a group without a name: the name, the link's address and the text are one person's, even when
+    /// someone else reacted later. The time and the count include the reaction.
+    func testGroupNameAndTextAreTheSamePersons() throws {
+        let db = try FixtureDatabase()
+        try db.handle(1, "+15550100100")
+        try db.handle(2, "test.b@example.com")
+        try db.chat(1, group: true)
+        try db.message(chat: 1, handle: 1, minutesAgo: 20, text: "Fixture words from A")
+        try db.message(chat: 1, handle: 2, minutesAgo: 10, text: "Fixture reaction from B", reaction: true)
+        for withText in [true, false] {
+            let group = try XCTUnwrap(try ChatDB.unanswered(days: 14, withText: withText, names: fixtureNames,
+                                                            database: db.path, now: FixtureDatabase.now).first)
+            XCTAssertEqual(group.name, "Group with Test Person A")
+            XCTAssertEqual(group.handle, "+15550100100")
+            XCTAssertEqual(group.text, withText ? "Fixture words from A" : nil)
+            XCTAssertEqual(group.unread, 2)
+            XCTAssertEqual(group.latest.timeIntervalSince(FixtureDatabase.now), -600, accuracy: 0.01)
+        }
+    }
+
+    /// A one-to-one conversation with a name of its own is still from someone not in Contacts.
+    func testNamedOneToOneWithAStrangerIsUnknown() throws {
+        let db = try FixtureDatabase()
+        try db.handle(1, "+15550100199")
+        try db.handle(2, "+15550100100")
+        try db.chat(1, name: "Test Chat Name", identifier: "+15550100199")
+        try db.message(chat: 1, handle: 1, minutesAgo: 10)
+        try db.chat(2, name: "Test Known Name", identifier: "+15550100100")
+        try db.message(chat: 2, handle: 2, minutesAgo: 20)
+        let list = try ChatDB.unanswered(days: 14, withText: false, names: fixtureNames, database: db.path, now: FixtureDatabase.now)
+        XCTAssertEqual(list.map(\.name), ["Test Chat Name", "Test Known Name"])
+        XCTAssertEqual(list.map(\.unknown), [true, false])
+    }
+
+    /// A file the app may read but can't make sense of is a failed read, not a missing permission.
+    func testDamagedDatabaseIsAFailedReadNotAMissingPermission() throws {
+        let damaged = fixture.path + "-damaged"
+        try Data("not a database, only made-up text for this test".utf8).write(to: URL(fileURLWithPath: damaged))
+        let empty = fixture.path + "-empty"
+        try Data().write(to: URL(fileURLWithPath: empty))
+        for path in [damaged, empty] {
+            XCTAssertTrue(ChatDB.canRead(database: path))
+            XCTAssertThrowsError(try ChatDB.unanswered(days: 14, withText: false, names: [:], database: path)) { error in
+                guard case ChatDBError.failed = error else { return XCTFail("expected failed, got \(error)") }
+            }
+        }
+        XCTAssertTrue(ChatDB.canRead(database: fixture.path))
+        XCTAssertFalse(ChatDB.canRead(database: fixture.path + "-missing"))
+    }
+
     func testMissingDatabaseMeansNoAccess() {
         XCTAssertThrowsError(try ChatDB.unanswered(days: 14, withText: false, names: [:],
                                                    database: fixture.path + "-missing")) { error in
@@ -147,10 +197,43 @@ final class ChatDBTests: XCTestCase {
     }
 
     func testContactNames() {
-        XCTAssertEqual(ContactNames.phoneKey("+1 (555) 010-0100"), "5550100100")
         XCTAssertEqual(ContactNames.displayName("+15550100100", fixtureNames), "Test Person A")
         XCTAssertEqual(ContactNames.displayName("TEST.B@example.com", fixtureNames), "Test Person B")
         XCTAssertEqual(ContactNames.displayName("+15550100199", fixtureNames), "+15550100199")
         XCTAssertEqual(ContactNames.displayName("", fixtureNames), "")
+    }
+
+    private func name(_ handle: String, savedAs number: String, plusOne: Bool) -> String? {
+        var names: [String: String] = [:]
+        ContactNames.addPhone(number, "Test Person", to: &names, plusOne: plusOne)
+        let name = ContactNames.displayName(handle, names, plusOne: plusOne)
+        return name == handle ? nil : name
+    }
+
+    /// The same last ten digits in two countries are two people.
+    func testNumbersFromTwoCountriesDontMatch() {
+        for plusOne in [true, false] {
+            XCTAssertNil(name("+442025550123", savedAs: "+1 202 555 0123", plusOne: plusOne))
+            XCTAssertNil(name("+12025550123", savedAs: "+44 20 2555 0123", plusOne: plusOne))
+        }
+        XCTAssertNil(name("+442025550123", savedAs: "(202) 555-0123", plusOne: true), "a ten-digit number at home in +1")
+    }
+
+    /// The ways people write one number in Contacts still find it.
+    func testTheSameNumberWrittenDifferently() {
+        for saved in ["+1 (202) 555-0123", "(202) 555-0123", "1-202-555-0123", "001 202 555 0123"] {
+            for plusOne in [true, false] {
+                XCTAssertNotNil(name("+12025550123", savedAs: saved, plusOne: plusOne), "\(saved) \(plusOne)")
+                XCTAssertNotNil(name("2025550123", savedAs: saved, plusOne: plusOne), "\(saved) \(plusOne)")
+            }
+        }
+        for saved in ["020 7946 0958", "+44 (0)20 7946 0958", "0044 20 7946 0958", "44 20 7946 0958"] {
+            XCTAssertNotNil(name("+442079460958", savedAs: saved, plusOne: false), saved)
+            XCTAssertNotNil(name("02079460958", savedAs: saved, plusOne: false), saved)
+        }
+        XCTAssertNotNil(name("+442079460958", savedAs: "011 44 20 7946 0958", plusOne: true))
+        XCTAssertNotNil(name("+5215550100100", savedAs: "+52 55 5010 0100", plusOne: true), "Mexico's extra 1")
+        XCTAssertNotNil(name("12345", savedAs: "12345", plusOne: true), "a short code")
+        XCTAssertNil(name("12345", savedAs: "+1 202 551 2345", plusOne: true), "a short code isn't the end of a number")
     }
 }

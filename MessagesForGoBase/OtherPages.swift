@@ -25,6 +25,12 @@ struct CardPreviewPage: View {
                 // Same as the card: without Contacts it asks for them, and shows no numbers in place of names.
                 Text("Allow Contacts in Setup, step 2.")
                     .foregroundStyle(.secondary)
+            } else if case .failed(let message) = model.readState {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            } else if model.readState == .notYet {
+                Text("Reading Messages…")
+                    .foregroundStyle(.secondary)
             } else if model.conversations.isEmpty {
                 Text("No unanswered messages")
                     .foregroundStyle(.secondary)

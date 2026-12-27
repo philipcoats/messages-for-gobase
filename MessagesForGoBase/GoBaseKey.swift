@@ -30,15 +30,31 @@ enum GoBaseKey {
     /// macOS's result codes from the last Keychain calls (numbers only, never the key), for the Activity Log.
     private(set) static var lastStatus = ""
 
+    enum Lookup: Equatable {
+        case key(String)
+        case none
+        /// The Keychain couldn't answer: there may be a key.
+        case unavailable
+
+        var key: String? {
+            if case .key(let key) = self { return key }
+            return nil
+        }
+    }
+
+    /// The saved key, or nil without one or when the Keychain couldn't answer (`lookup` tells these apart).
+    static func read() -> String? { lookup().key }
+
     /// Read from the Keychain once per launch, then kept in memory (save and delete keep it current).
-    static func read() -> String? {
+    static func lookup() -> Lookup {
         lock.lock(); defer { lock.unlock() }
         if !loaded {
             cached = readStored()
             // Only a definite answer is kept; an error (Keychain not ready yet) is tried again on the next read.
             loaded = cached != nil || lastReadDefinite
         }
-        return cached
+        if let cached { return .key(cached) }
+        return loaded ? .none : .unavailable
     }
 
     private static func readStored() -> String? {

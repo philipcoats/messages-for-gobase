@@ -23,7 +23,14 @@ opens the conversation in Messages (for a group chat, or when there's no address
 **What it writes**
 - One card, `messages.json`, in GoBase's own iCloud Drive folder (`Modules/v001`), encrypted with a key GoBase gives
   the app when you click **Connect**. The key is kept in your Mac's Keychain.
+- For each conversation: the name, the time, the unread count, and a link that opens it in Messages. For a one-to-one
+  chat **that link contains the person's phone number or email address**. The card also has your Mac's name. All of it
+  is inside the encryption. A card lists at most 200 conversations; its count includes them all.
 - Message text is left out unless you turn it on.
+- If Messages or Contacts can't be read, the card says so and lists nothing.
+
+After **Disconnect…** nothing more is written, but while the app is open it still reads Messages for its own Card
+Preview. To stop that, quit the app, or uninstall it.
 
 **What it never does**
 - Send, delete, mark as read or change anything in Messages or Contacts.
@@ -56,8 +63,8 @@ when it's published, so its file can't be changed afterwards. With the [GitHub C
 Terminal:
 
 ```bash
-gh release verify-asset v1.0-40 ~/Downloads/MessagesforGoBase-1.0-40.dmg --repo philipcoats/messages-for-gobase
-shasum -a 256 ~/Downloads/MessagesforGoBase-1.0-40.dmg
+gh release verify-asset v1.0-41 ~/Downloads/MessagesforGoBase-1.0-41.dmg --repo philipcoats/messages-for-gobase
+shasum -a 256 ~/Downloads/MessagesforGoBase-1.0-41.dmg
 spctl -a -vv "/Applications/Messages for GoBase.app"
 ```
 
@@ -88,9 +95,14 @@ Needs a Mac with Xcode 26 or later.
    The tests use only made-up data. They never read your Messages, Contacts or Keychain.
 
 A copy you build is signed with your team, so it keeps its own key, and macOS asks again for Messages and Contacts.
-It reports build 2: the release script passes the number in `BuildNumber` to `xcodebuild`. To compare your build with a
-download, add `CURRENT_PROJECT_VERSION=40` (the download's build) to the `xcodebuild` command. `Scripts/release.sh`
-makes the notarized download, on a Mac with a Developer ID certificate and a `notarytool` keychain profile.
+It reports build 2: the release script passes the number in `BuildNumber` to `xcodebuild`. To build the app in
+Terminal with a download's number:
+
+```bash
+xcodebuild build -project GoBasePlugins.xcodeproj -scheme "Messages for GoBase" -configuration Release -destination platform=macOS -allowProvisioningUpdates DEVELOPMENT_TEAM=YOUR_TEAM_ID CURRENT_PROJECT_VERSION=41
+```
+
+`Scripts/release.sh` makes the notarized download, on a Mac with a Developer ID certificate and a `notarytool` keychain profile.
 
 ## Layout
 
@@ -99,7 +111,7 @@ makes the notarized download, on a Mac with a Developer ID certificate and a `no
 | `MessagesForGoBase/` | The app. `ChatDB.swift` reads Messages, `GoBaseKey.swift` seals the card, `MessagesModule.swift` builds it. |
 | `MessagesForGoBaseTests/` | Unit tests, with a made-up Messages database. |
 | `Config/` | Entitlements and Info.plist. |
-| `Scripts/` | `release.sh` (notarized disk image), `check-signature.py` (its signature check), `coverage.py` (test coverage). |
+| `Scripts/` | `release.sh` (notarized disk image), `check-signature.py` (its signature check), `coverage.py` (how much of the reading, sealing and card-building code the unit tests run; windows and setup aren't measured). |
 | `Examples/builds-card.py` | A small example card: failing GitHub Actions builds, written with GoBase's agent spec. Unencrypted: see the note at its top. |
 
 ## Writing your own plug-in

@@ -32,6 +32,16 @@ opens the conversation in Messages (for a group chat, or when there's no address
 After **Disconnect…** nothing more is written, but while the app is open it still reads Messages for its own Card
 Preview. To stop that, quit the app, or uninstall it.
 
+**Use it on one Mac**
+
+GoBase has one Messages card, and iCloud shows it on all your devices with GoBase. If this app is connected on two Macs,
+each one replaces the other's card, so use it on one Mac only.
+
+To switch to another Mac:
+1. On the old Mac, choose **Disconnect…** in the app, or uninstall it.
+2. On the new Mac, set up the app and click **Connect** on the Messages card in GoBase.
+3. If the card's settings in GoBase say "Now written by a different app or device", click **Trust This Writer**.
+
 **What it never does**
 - Send, delete, mark as read or change anything in Messages or Contacts.
 - Use the network. The source has no networking code; the card reaches your other devices through your own iCloud
@@ -90,7 +100,7 @@ Needs a Mac with Xcode 26 or later.
    the gear on the Messages card, copy the key, and paste it.
 5. Run the tests: the **Messages for GoBase Tests** scheme, or
    ```bash
-   xcodebuild test -project GoBasePlugins.xcodeproj -scheme "Messages for GoBase Tests" -destination platform=macOS CODE_SIGNING_ALLOWED=NO
+   xcodebuild test -collect-test-diagnostics never -project GoBasePlugins.xcodeproj -scheme "Messages for GoBase Tests" -destination platform=macOS CODE_SIGNING_ALLOWED=NO
    ```
    The tests use only made-up data. They never read your Messages, Contacts or Keychain.
 
@@ -99,7 +109,7 @@ It reports build 2: the release script passes the number in `BuildNumber` to `xc
 Terminal with a download's number:
 
 ```bash
-xcodebuild build -project GoBasePlugins.xcodeproj -scheme "Messages for GoBase" -configuration Release -destination platform=macOS -allowProvisioningUpdates DEVELOPMENT_TEAM=YOUR_TEAM_ID CURRENT_PROJECT_VERSION=41
+xcodebuild build -project GoBasePlugins.xcodeproj -scheme "Messages for GoBase" -configuration Release -destination platform=macOS -allowProvisioningUpdates DEVELOPMENT_TEAM=YOUR_TEAM_ID CURRENT_PROJECT_VERSION="$(cat BuildNumber)"
 ```
 
 `Scripts/release.sh` makes the notarized download, on a Mac with a Developer ID certificate and a `notarytool` keychain profile.

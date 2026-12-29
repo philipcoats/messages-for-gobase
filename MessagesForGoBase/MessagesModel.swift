@@ -270,6 +270,8 @@ final class MessagesModel: ObservableObject {
     /// Reads Messages (off the main thread) and writes the card if something changed (or `force`). `reason` goes in the
     /// Activity Log line ("scheduled", "Messages changed").
     func refresh(force: Bool, reason: String? = nil) {
+        // GoBase's folder was gone (iCloud Drive off, GoBase not opened yet): found again by itself once it's there.
+        if hasKey { autoLink() }
         fdaAllowed = ChatDB.canRead()
         updateContactsPermission()
         guard fdaAllowed else {
@@ -845,8 +847,10 @@ final class MessagesModel: ObservableObject {
         debounce?.cancel()
         pendingExternal?.cancel()
         // Writes run on the main actor, so none is in flight here; a read in flight finds the flag and writes nothing.
-        // Asked before the write: a write that finds the folder gone forgets it.
-        let connected = folderPath != nil && hasKey
+        // GoBase's folder may have been gone for a while: look again, so GoBase is told whenever it can be. With a key
+        // and no folder, the write fails and the user is asked, every time.
+        if hasKey { autoLink() }
+        let connected = hasKey
         let toldGoBase = connected && writeModule(force: true, disconnecting: true)
         if connected, !toldGoBase {
             // iCloud Drive may be off: the user can still stop this Mac writing; GoBase keeps the last card until it's stale.

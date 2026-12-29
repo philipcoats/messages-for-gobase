@@ -45,7 +45,7 @@ number="$(cat BuildNumber)"
 signing=(-allowProvisioningUpdates GOBASE_SOURCE_COMMIT="$commit" GOBASE_SOURCE_URL="$origin/commit/$commit")
 echo "$scheme, build $number. Staging: $work"
 
-xcodebuild test -project GoBasePlugins.xcodeproj -scheme "$scheme Tests" -destination "platform=macOS" \
+xcodebuild test -collect-test-diagnostics never -project GoBasePlugins.xcodeproj -scheme "$scheme Tests" -destination "platform=macOS" \
   -derivedDataPath "$work/test-dd" > "$work/test.log" 2>&1 || { tail -40 "$work/test.log" >&2; echo 'Tests failed.' >&2; exit 1; }
 echo 'Tests passed.'
 

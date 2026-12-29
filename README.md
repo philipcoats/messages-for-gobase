@@ -63,8 +63,8 @@ when it's published, so its file can't be changed afterwards. With the [GitHub C
 Terminal:
 
 ```bash
-gh release verify-asset v1.0-41 ~/Downloads/MessagesforGoBase-1.0-41.dmg --repo philipcoats/messages-for-gobase
-shasum -a 256 ~/Downloads/MessagesforGoBase-1.0-41.dmg
+gh release verify-asset v1.0-42 ~/Downloads/MessagesforGoBase-1.0-42.dmg --repo philipcoats/messages-for-gobase
+shasum -a 256 ~/Downloads/MessagesforGoBase-1.0-42.dmg
 spctl -a -vv "/Applications/Messages for GoBase.app"
 ```
 

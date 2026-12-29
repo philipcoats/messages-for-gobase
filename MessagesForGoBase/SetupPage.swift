@@ -121,7 +121,10 @@ struct SetupPage: View {
                 if model.hasKey {
                     Button("Disconnect…") { confirmingDisconnect = true }
                         .confirmationDialog("Disconnect from GoBase?", isPresented: $confirmingDisconnect) {
-                            Button("Disconnect", role: .destructive) { model.disconnect() }
+                            Button("Disconnect", role: .destructive) {
+                                // After this dialog has closed: disconnect() can ask a question of its own.
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { model.disconnect() }
+                            }
                         } message: {
                             Text("GoBase stops getting your card until you connect again.")
                         }
@@ -301,8 +304,12 @@ struct SetupPage: View {
         .onChange(of: checkEvery) { model.optionsChanged() }
         .onChange(of: dockIcon) {
             AppSettings.applyDockIcon()
-            // Leaving the Dock can hide the window; keep it in front, since the user is using it.
-            DispatchQueue.main.async { model.showWindow() }
+            // When the app leaves the Dock, macOS brings another app forward a moment later. The user is using this
+            // window, so it comes back in front after that; a plain activate() is refused by then.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                NSApp.activate(ignoringOtherApps: true)
+                model.showWindow()
+            }
         }
     }
 }
